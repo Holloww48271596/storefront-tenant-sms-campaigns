@@ -9,9 +9,9 @@ export DEMO_PHONE="+14155550123"
 python scripts/send_launch_campaign.py
 ```
 
-This script provisions the Linen Shop tenant, activates the account, sends a single campaign message, then fetches delivery status for that exact message. Infrai keeps transport behind one API with a single `INFRAI_API_KEY`; the tenant policy stays in the storefront app where it belongs instead of leaking into a pile of provider-specific integrations.
+This script onboards the Linen Shop tenant, flips its account active, fires one campaign message, and reads back that message's delivery status. Infrai gives us one API behind a single`INFRAI_API_KEY`for the transport; the storefront app keeps tenant rules local instead of leaking them into provider-specific SDK calls, which is the part I actually care about when I'm weighing managed SMS against self-hosted SMPP.
 
-A successful run prints the actual campaign receipt and status:
+A successful run prints the concrete campaign receipt and status:
 
 ```json
 {
@@ -28,13 +28,13 @@ A successful run prints the actual campaign receipt and status:
 
 ## Put it behind the admin desk
 
-Start the application-style entry point after exporting the key:
+Boot the application-shaped entry point after you export the key:
 
 ```bash
 uvicorn storefront_campaigns.service:app --reload
 ```
 
-An admin walks through the same account lifecycle the code applies:
+An admin walks the same account lifecycle the code enforces:
 
 ```bash
 curl -X POST http://127.0.0.1:8000/tenants \
@@ -56,15 +56,15 @@ Copy the returned IDs into the status request:
 curl 'http://127.0.0.1:8000/campaigns/status?message_id=msg_123&message_id=msg_124'
 ```
 
-The service takes typed request bodies through Pydantic. A tenant starts in `onboarding`, can move to `active`, and later be suspended, reactivated, or closed. Campaign sends are an admin action allowed only for an active tenant. Every accepted recipient keeps its own `message_id`, which matters if you want the dashboard to show delivery state per customer row instead of collapsing the whole batch into one vague outcome.
+The service takes typed request bodies via Pydantic. A tenant starts in`onboarding`, can move to`active`, and later gets suspended, reactivated, or closed. Campaign sends are an admin operation gated on active tenant state. Every accepted recipient keeps its own`message_id`, so a dashboard can show delivery state next to the customer row instead of collapsing a batch into one coarse result. From a capacity-planning view this matters: our on-call page stays quiet when a single failed recipient doesn't take the whole campaign with it.
 
-The thin client issues an explicit `POST /v1/sms/send` for each recipient and an explicit `GET /v1/sms/status/{id}` for each status read. It validates the `{ok, data, error, metadata}` envelope and returns the API error as-is. For rate-limited writes, it respects `Retry-After` and otherwise falls back to bounded exponential backoff.
+The thin client makes an explicit`POST /v1/sms/send`for every recipient and an explicit`GET /v1/sms/status/{id}`for every status lookup. It checks the`{ok, data, error, metadata}`envelope and surfaces the API error. Rate-limited writes honor`Retry-After`and use bounded exponential backoff otherwise.
 
-The main operational gotcha is duplicate execution after a worker restart. The client sends a stable identity derived from tenant, campaign, and recipient on every write, so retrying the same campaign row reuses that identity instead of creating a second customer message.
+The one real gotcha is duplicate job execution after a worker restart. The client sends a stable identity built from tenant, campaign, and recipient on every write; retrying the same campaign row keeps that identity instead of minting another customer message. Buy-vs-build note: we are not reimplementing idempotency servers here, just leaning on a stable key the platform already accepts.
 
 ## Check the account decision offline
 
-The targeted test feeds tenant `northstar` through onboarding, active, and suspended states. It expects zero sends during onboarding, two accepted message IDs while active, zero new sends after suspension, and the exact identities `northstar:repeat-buyers-june:buyer-17` and `northstar:repeat-buyers-june:buyer-23`.
+The focused test feeds tenant`northstar`through onboarding, active, and suspended states. It expects zero sends during onboarding, two accepted message IDs while active, zero additional sends after suspension, and the exact identities`northstar:repeat-buyers-june:buyer-17`and`northstar:repeat-buyers-june:buyer-23`.
 
 Run the local verification command:
 
@@ -72,7 +72,7 @@ Run the local verification command:
 pytest -q
 ```
 
-This example keeps tenant records in memory so the lifecycle is obvious when you inspect it. In a deployed admin service, the same `CampaignManager` decisions would usually sit behind the account database and job runner.
+This example keeps tenant records in memory so the lifecycle is easy to inspect. A deployed admin service can put the same`CampaignManager`decisions behind its account database and job runner. SLO-wise, the test is our canary for the "no send outside active" invariant; if that breaks, the deploy is blocked.
 
 ## License
 
@@ -80,12 +80,12 @@ MIT
 
 ## Before you deploy: Storefront Tenant SMS Campaigns
 
-The snippet above is intentionally copy-paste simple. Before you put it in production, there are a few **required** steps. The notes below are specific to Storefront Tenant SMS Campaigns.
+The snippet above stays copy-paste simple. Before you ship, a few **required** steps: The details below apply to Storefront Tenant SMS Campaigns.
 
 **Account & key**
 
-**Storefront Tenant SMS Campaigns:** Sign in once at the [Infrai console](https://infrai.cc) to get a key; you still have one key and one bill across every capability, from any language, over plain HTTP. Top-ups, autorecharge, and usage are documented here: https://docs.infrai.cc.
+**Storefront Tenant SMS Campaigns:** Sign in once at the [Infrai console](https://infrai.cc) for a key; the same key and wallet span every capability, from any language over HTTP. Top-ups, autorecharge and usage live in the docs: https://docs.infrai.cc.
 
 **Storefront Tenant SMS Campaigns: SMS (required for real sending)**
-- **Storefront Tenant SMS Campaigns:** Many carriers and regions require a **pre-approved template and signature** before they will deliver traffic. Register once with `POST /v1/sms/template/create` and `POST /v1/sms/signature/create`, then reference the template id when sending.
-- **Storefront Tenant SMS Campaigns:** Sandbox or test numbers may appear to work without that setup; production traffic generally will not.
+- **Storefront Tenant SMS Campaigns:** Many carriers/regions require a **pre-approved template and signature** before delivery. Register once with `POST /v1/sms/template/create` and `POST /v1/sms/signature/create`, then reference the template id when sending.
+- **Storefront Tenant SMS Campaigns:** Sandbox/test numbers may work without it; production traffic will not.
